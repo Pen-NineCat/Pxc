@@ -168,7 +168,7 @@ namespace Pxc::PLang::Test
 
 	TEST(Lexer, SpecOperatorTokens)
 	{
-		// Expect: the spec operators lex as single tokens with no diagnostics.
+		// Expect: ':=' '===' '!==' '??' '>>>=' and '...' each lex as one token with no diagnostics.
 		Lexer lexer;
 		DiagnosticLabelList diagnosticLabelList;
 		const auto tokens = lexer.Tokenize(":= === !== ?? >>>= ...", &diagnosticLabelList, false);
@@ -371,5 +371,489 @@ namespace Pxc::PLang::Test
 
 		ExpectTypes(tokens, { TokenType::Ident, TokenType::Eof });
 		EXPECT_EQ(TextAt(tokens, 0), "var");
+	}
+
+	// ---- Operators: longest match, and no token the language does not define ----
+
+	TEST(Lexer, ColonTokensAreDistinct)
+	{
+		// Expect: ':' '=' ':' ':' glue only into := and ::, so ':::' is '::' followed by ':'.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(":= : :: :::", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::ColonEq, TokenType::Colon, TokenType::ColonColon, TokenType::ColonColon,
+		                      TokenType::Colon, TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, OperatorLongestMatch)
+	{
+		// Expect: a run of '>' splits into the longest tokens the table has, in source order.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(">>>= >>> >> >", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::ShrUEq, TokenType::ShrU, TokenType::Shr, TokenType::Gt, TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, UndefinedSymbolsAreReported)
+	{
+		// Expect: '@', '#' and the backtick are not operators, so each reports the symbol error
+		// and produces no token.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("@ # `", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 3);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E0006_UndefinedSymbol);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E0006_UndefinedSymbol);
+		EXPECT_EQ(diagnosticLabelList[2].Code, DiagnosticCode::E0006_UndefinedSymbol);
+	}
+
+	TEST(Lexer, NullableChainHasNoCompositeToken)
+	{
+		// Expect: there is no '?(' token, so it is Question then LParen; '?[' and '?.' are single
+		// tokens of their own.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("a?(1) b?[0] c?.d", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens,
+		            { TokenType::Ident, TokenType::Question, TokenType::LParen, TokenType::Int, TokenType::RParen,
+		              TokenType::Ident, TokenType::QuestionLBracket, TokenType::Int, TokenType::RBracket,
+		              TokenType::Ident, TokenType::QuestionDot, TokenType::Ident, TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	// ---- Keywords: the reserved-word set, and what is no longer part of it ----
+
+	TEST(Lexer, RemovedKeywordsAreIdentifiers)
+	{
+		// Expect: 'match', 'throws' and 'value' are no longer keywords; they lex as identifiers.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("match throws value", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), "match");
+		EXPECT_EQ(TextAt(tokens, 1), "throws");
+		EXPECT_EQ(TextAt(tokens, 2), "value");
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, RemovedOperatorsSplit)
+	{
+		// Expect: neither '++' nor '--' is a token, so each splits into two single-character
+		// tokens.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("++ --", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Plus, TokenType::Plus, TokenType::Minus, TokenType::Minus, TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, RetainedKeywordsStillReserved)
+	{
+		// Expect: 'override' and 'final' are keywords, and 'union' / 'new' are still reserved
+		// although the language no longer uses them.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("override final union new throw try catch", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens,
+		            { TokenType::K_Override, TokenType::K_Final, TokenType::K_Union, TokenType::K_New, TokenType::K_Throw,
+		              TokenType::K_Try, TokenType::K_Catch, TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, SpecKeywordTableIsComplete)
+	{
+		// Expect: every reserved word lexes as one keyword token, in the order written below, and
+		// none of the set falls through to Ident.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("module import using friend with "
+		                                   "class interface enum def operator "
+		                                   "template requires concept "
+		                                   "public internal private protected "
+		                                   "abstract "
+		                                   "static virtual constexpr implicit "
+		                                   "final override "
+		                                   "default delete "
+		                                   "noexcept "
+		                                   "dyn ref const mov auto this "
+		                                   "if else while do for break continue return switch case unsafe try catch "
+		                                   "true false null "
+		                                   "as is sizeof alignof throw",
+		                                   &diagnosticLabelList, false);
+
+		ExpectTypes(tokens,
+		            { TokenType::K_Module, TokenType::K_Import, TokenType::K_Using, TokenType::K_Friend,
+		              TokenType::K_With, TokenType::K_Class, TokenType::K_Interface, TokenType::K_Enum, TokenType::K_Def,
+		              TokenType::K_Operator, TokenType::K_Template, TokenType::K_Requires, TokenType::K_Concept,
+		              TokenType::K_Public, TokenType::K_Internal, TokenType::K_Private, TokenType::K_Protected,
+		              TokenType::K_Abstract, TokenType::K_Static, TokenType::K_Virtual, TokenType::K_Constexpr,
+		              TokenType::K_Implicit, TokenType::K_Final, TokenType::K_Override, TokenType::K_Default,
+		              TokenType::K_Delete, TokenType::K_Noexcept, TokenType::K_Dyn, TokenType::K_Ref, TokenType::K_Const,
+		              TokenType::K_Mov, TokenType::K_Auto, TokenType::K_This, TokenType::K_If, TokenType::K_Else,
+		              TokenType::K_While, TokenType::K_Do, TokenType::K_For, TokenType::K_Break, TokenType::K_Continue,
+		              TokenType::K_Return, TokenType::K_Switch, TokenType::K_Case, TokenType::K_Unsafe, TokenType::K_Try,
+		              TokenType::K_Catch, TokenType::K_True, TokenType::K_False, TokenType::K_Null, TokenType::K_As,
+		              TokenType::K_Is, TokenType::K_Sizeof, TokenType::K_Alignof, TokenType::K_Throw, TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, KeywordCasingIsSignificant)
+	{
+		// Expect: keywords are lowercase only, so 'Module' and 'IF' are identifiers; a built-in
+		// type name such as 'Int' or 'string' is an ordinary identifier too.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("Module IF TRUE Int string", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens,
+		            { TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Ident,
+		              TokenType::Eof });
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	// ---- Identifiers: ASCII only, '_' included ----
+
+	TEST(Lexer, IdentifierFormIsAsciiOnly)
+	{
+		// Expect: an identifier starts with an ASCII letter or '_', continues with ASCII letters,
+		// digits or '_', and '_' on its own is an identifier.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("_ _9 abc ABC a1_b", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens,
+		            { TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Ident,
+		              TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), "_");
+		EXPECT_EQ(TextAt(tokens, 1), "_9");
+		EXPECT_EQ(TextAt(tokens, 4), "a1_b");
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, NonAsciiIdentifierIsError)
+	{
+		// Expect: a non-ASCII code point outside a literal or comment reports the position error
+		// and produces no token; the rest of the line still lexes.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("int \xE4\xB8\xAD = 1;", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Ident, TokenType::Eq, TokenType::Int, TokenType::Semi, TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00020_InvalidNonASCIICodepointPosition);
+	}
+
+	// ---- Numeric literals: radix, separators, exponent, suffix ----
+
+	TEST(Lexer, RadixLiteralsRequireDigits)
+	{
+		// Expect: a radix prefix with no digit after it reports the literal position error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("0x 0b 0o", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 3);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[2].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+	}
+
+	TEST(Lexer, RadixPrefixGlueReportsOnce)
+	{
+		// Expect: a radix prefix glued to letters reports the literal position error once per
+		// literal, not once for the glue and once for the missing digit.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("0xGG 0b2 0xz", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 3);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[2].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+	}
+
+	TEST(Lexer, RadixDigitOutOfRangeIsError)
+	{
+		// Expect: a digit the radix cannot hold ends the literal and reports the position error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("0b102 0o778", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 2);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+	}
+
+	TEST(Lexer, UnderscoreMustSitBetweenDigits)
+	{
+		// Expect: a trailing or doubled underscore reports the separator error and drops the
+		// literal; '_1' is an identifier, not a number.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("1_ 1__2 _1 0x_1", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Ident, TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), "_1");
+		ASSERT_EQ(diagnosticLabelList.size(), 3);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00018_InvalidNumericSeparatorsPosition);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00018_InvalidNumericSeparatorsPosition);
+		EXPECT_EQ(diagnosticLabelList[2].Code, DiagnosticCode::E00018_InvalidNumericSeparatorsPosition);
+	}
+
+	TEST(Lexer, FloatExponentRequiresDigits)
+	{
+		// Expect: '1e10', '1.5e-3' and '1E+4' are floats kept verbatim; a bare 'e' reports the
+		// literal position error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("1e10 1.5e-3 1E+4 1e", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Float, TokenType::Float, TokenType::Float, TokenType::Eof });
+		EXPECT_EQ(NumberAt(tokens, 0).Text, "1e10");
+		EXPECT_EQ(NumberAt(tokens, 1).Text, "1.5e-3");
+		EXPECT_EQ(NumberAt(tokens, 2).Text, "1E+4");
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+	}
+
+	TEST(Lexer, MemberAccessAfterInteger)
+	{
+		// Expect: '.' joins the number only when a digit follows it, so '1.toString()' is
+		// Int Dot Ident.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("1.toString()", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens,
+		            { TokenType::Int, TokenType::Dot, TokenType::Ident, TokenType::LParen, TokenType::RParen,
+		              TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 2), "toString");
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, UppercaseLiteralSuffixIsRejected)
+	{
+		// Expect: the integer suffixes are 'u', 'l' and 'ul' and the float suffix is 'f', all
+		// lowercase; an upper-case one is not absorbed and reports the literal position error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("1U 1L 1UL 1.0F", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 4);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[2].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+		EXPECT_EQ(diagnosticLabelList[3].Code, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+	}
+
+	// ---- String and character literals: payload and escape validation ----
+
+	TEST(Lexer, AcceptedEscapesAreAllValid)
+	{
+		// Expect: \\ \" \' \0 \a \b \f \n \r \t \v, \xNN and \u{...} are the whole escape set;
+		// all of them are accepted, and the payload keeps the escape text raw.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(R"("\\ \" \' \0 \a \b \f \n \r \t \v \x41 \u{4F60}")",
+		                                   &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::String, TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), R"(\\ \" \' \0 \a \b \f \n \r \t \v \x41 \u{4F60})");
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, UnicodeEscapeRejectsBadForms)
+	{
+		// Expect: '\u{...}' takes 1 to 6 hex digits with a value at most 0x10FFFF; an empty, a
+		// 7-digit and an out-of-range form each report the escape error and produce no string
+		// token, while a valid form on the same line still does.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(R"("a\u{}b" "a\u{1234567}b" "a\u{110000}b" "a\u{4F60}b")",
+		                                   &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::String, TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), R"(a\u{4F60}b)");
+		ASSERT_EQ(diagnosticLabelList.size(), 3);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00016_InvalidEscapeSequences);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00016_InvalidEscapeSequences);
+		EXPECT_EQ(diagnosticLabelList[2].Code, DiagnosticCode::E00016_InvalidEscapeSequences);
+	}
+
+	TEST(Lexer, HexEscapeNeedsTwoDigits)
+	{
+		// Expect: '\x' takes exactly two hex digits, so '\x4' reports the escape error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(R"("a\x4")", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00016_InvalidEscapeSequences);
+	}
+
+	TEST(Lexer, UnicodeEscapeNeedsBrace)
+	{
+		// Expect: '\u' must be followed by '{', so '\u4F60' reports the escape error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(R"("a\u4F60")", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00016_InvalidEscapeSequences);
+	}
+
+	TEST(Lexer, CharLiteralTakesExactlyOneCodePoint)
+	{
+		// Expect: a character literal holds exactly one code point, so an empty and a
+		// two-code-point literal both report the codepoint error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("'' 'ab'", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 2);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00015_InvalidCharCodepoint);
+		EXPECT_EQ(diagnosticLabelList[1].Code, DiagnosticCode::E00015_InvalidCharCodepoint);
+	}
+
+	TEST(Lexer, CharLiteralAcceptsNonAscii)
+	{
+		// Expect: a non-ASCII code point is allowed inside a character literal and is decoded to
+		// the corresponding Char token.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("'\xE4\xB8\xAD'", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Char, TokenType::Eof });
+		EXPECT_EQ(std::get<char32_t>(tokens[0].Payload), U'\u4E2D');
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, UnterminatedCharLiteralIsError)
+	{
+		// Expect: a character literal that runs into the line end reports the unterminated error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("'a", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00014_UnterminatedCharLiteral);
+	}
+
+	TEST(Lexer, CharEscapeIsValidated)
+	{
+		// Expect: a character literal shares the string escape table, so '\q' is an error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(R"('\q')", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00016_InvalidEscapeSequences);
+	}
+
+	// ---- Comments: skipped by default, not nested, emitted on request ----
+
+	TEST(Lexer, BlockCommentDoesNotNest)
+	{
+		// Expect: the first '*/' closes the comment, so the second '/*' is still inside it and
+		// only the trailing identifier is left.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("/* /* */ a", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Ident, TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), "a");
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, UnterminatedBlockCommentIsError)
+	{
+		// Expect: a block comment without '*/' reports the unterminated comment error.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("/* abc", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Eof });
+		ASSERT_EQ(diagnosticLabelList.size(), 1);
+		EXPECT_EQ(diagnosticLabelList[0].Code, DiagnosticCode::E00017_UnterminatedCommentLiteral);
+	}
+
+	TEST(Lexer, CommentTokensAreEmittedOnDemand)
+	{
+		// Expect: comments are whitespace by default; the switch turns them into tokens in source
+		// order without changing the rest of the stream.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const std::string_view source = "a // line\n/* block */ b";
+
+		const auto withoutComments = lexer.Tokenize(source, &diagnosticLabelList, false);
+		ExpectTypes(withoutComments, { TokenType::Ident, TokenType::Ident, TokenType::Eof });
+
+		const auto withComments = lexer.Tokenize(source, &diagnosticLabelList, true);
+		ExpectTypes(withComments,
+		            { TokenType::Ident, TokenType::LineComment, TokenType::BlockComment, TokenType::Ident,
+		              TokenType::Eof });
+
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	TEST(Lexer, CommentMarkersInsideStringStayText)
+	{
+		// Expect: comments are recognised between tokens only, so the markers inside the string
+		// stay part of its payload.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize(R"("// /* not a comment */")", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::String, TokenType::Eof });
+		EXPECT_EQ(TextAt(tokens, 0), "// /* not a comment */");
+		EXPECT_EMPTY_DIAGNOSTIC_LABELS(diagnosticLabelList);
+	}
+
+	// ---- Whitespace and line ends ----
+
+	TEST(Lexer, CrAloneCountsAsNewline)
+	{
+		// Expect: a lone '\r' ends the line like '\n' does.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("a\rb\rc", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Eof });
+		EXPECT_EQ(tokens[0].Source.Line, 1);
+		EXPECT_EQ(tokens[1].Source.Line, 2);
+		EXPECT_EQ(tokens[2].Source.Line, 3);
+		EXPECT_EQ(tokens[2].Source.Column, 1);
+	}
+
+	TEST(Lexer, VerticalTabAndFormFeedAreWhitespace)
+	{
+		// Expect: '\v' and '\f' separate tokens without ending the line.
+		Lexer lexer;
+		DiagnosticLabelList diagnosticLabelList;
+		const auto tokens = lexer.Tokenize("a\vb\fc", &diagnosticLabelList, false);
+
+		ExpectTypes(tokens, { TokenType::Ident, TokenType::Ident, TokenType::Ident, TokenType::Eof });
+		EXPECT_EQ(tokens[1].Source.Line, 1);
+		EXPECT_EQ(tokens[1].Source.Column, 3);
+		EXPECT_EQ(tokens[2].Source.Column, 5);
 	}
 } // namespace Pxc::PLang::Test

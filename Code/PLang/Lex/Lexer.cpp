@@ -570,8 +570,11 @@ namespace Pxc::PLang
 
 				if (!sawDigit)
 				{
-					rejectGlue();
-					ReportError(start, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+					// rejectGlue 已经报过错（0xGG），只有孤立前缀（0x）才补报一次，避免同一位置报两条
+					if (!rejectGlue())
+					{
+						ReportError(start, DiagnosticCode::E00019_InvalidNumericLiteralPosition);
+					}
 					return;
 				}
 				if (!underscoreOk)
