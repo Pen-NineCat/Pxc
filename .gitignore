@@ -368,3 +368,5 @@ FodyWeavers.xsd
 # mdBook build output (PxcReference holds the sources; the rendered site is generated)
 PxcReference/book/
 
+# Generated code table must be rebuilt from yaml, and ignored to avoid merge conflicts when multiple developers add new diagnostics
+/Code/PLang/Diagnostic/DiagnosticCodeTable.hpp
