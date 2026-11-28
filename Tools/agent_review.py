@@ -71,8 +71,9 @@ CI_CONTEXT = {
 	),
 }
 
-# Review comments are capped: a wall of inline notes is worse than no review at all.
-MAX_INLINE_COMMENTS = 10
+# Review comments are capped: a wall of inline notes is worse than no review at all. The cap
+# matches MAX_FINDINGS so every finding that *can* be anchored is anchored; the rest go to the body.
+MAX_INLINE_COMMENTS = 15
 MAX_FINDINGS = 15
 
 # Prompt budget, roughly four characters per token.
@@ -394,8 +395,9 @@ def BuildPrompt(pr: dict, files: list[str], chunks: dict[str, str], conventions:
 			"",
 			"Rules:",
 			'- "findings" must always be present and must be a list, possibly empty.',
-			'- "path" has to be one of the changed files, "line" is a new-file line number that appears',
-			"  in the diff, or 0 when the finding is about the whole file.",
+			'- "path" has to be one of the changed files. "line" is the new-file line the finding is',
+			"  about: give it whenever the finding names a place in the code, and use 0 only when the",
+			"  finding is about the file as a whole. A finding with a suggestion always has a line.",
 			'- "severity" is one of "high", "medium", "low":',
 			'  "high" for correctness, undefined behaviour, crash, security, data loss or a broken build;',
 			'  "medium" for a convention violation, a missing test for new behaviour, a misleading error',
@@ -677,6 +679,20 @@ def UnpackToolCall(function: dict, budget: list[int]) -> str:
 	return RunTool(name, arguments, budget)
 
 
+def ParseLine(value: object) -> int:
+	"""The line a finding points at, or 0 when the model left it out.
+
+	Models return this as a string often enough that rejecting it would throw away a placement the
+	answer already contains. A negative or unparsable value reads as "no line", which keeps the
+	finding in the review body instead of failing the whole review.
+	"""
+	try:
+		line = int(value)  # a model argument is untrusted; a bad integer reads as "no line"
+	except (TypeError, ValueError):
+		return 0
+	return line if line > 0 else 0
+
+
 def ParseAnswer(content: str) -> tuple[str, list[dict]]:
 	text = FENCE_RE.sub("", content).strip()
 	start = text.find("{")
@@ -708,11 +724,10 @@ def ParseAnswer(content: str) -> tuple[str, list[dict]]:
 			severity = UNKNOWN_SEVERITY
 		if not path:
 			raise RuntimeError(f"the model returned a finding without a path: {entry!r}")
-		line = entry.get("line")
 		findings.append(
 			{
 				"path": path,
-				"line": int(line) if isinstance(line, int) else 0,
+				"line": ParseLine(entry.get("line")),
 				"severity": severity,
 				"title": str(entry.get("title") or "").strip(),
 				"detail": detail,
@@ -1087,6 +1102,42 @@ def SelfTest() -> int:
 	else:
 		raise AssertionError("ResolvePullRequest accepted a payload without a pull request")
 
+	# Models return the line as a string often enough that it must not cost the placement.
+	assert ParseLine(12) == 12
+	assert ParseLine("412") == 412
+	assert ParseLine(" 7 ") == 7
+	assert ParseLine(None) == 0
+	assert ParseLine("") == 0
+	assert ParseLine("-3") == 0
+	assert ParseLine("twelve") == 0
+
+	# The answering round says the budget is spent; without it the model answers in prose.
+	rounds: list[bool] = []
+
+	def StubChat(messages, tools):
+		rounds.append(tools is not None)
+		if tools is not None:
+			calls = [
+				{
+					"id": str(len(rounds)),
+					"type": "function",
+					"function": {"name": "list_dir", "arguments": '{"path":"Tools"}'},
+				}
+			]
+			return {"role": "assistant", "content": None, "tool_calls": calls, "finish_reason": "tool_calls"}, {}
+		assert messages[-1] == {"role": "user", "content": ANSWER_NOW}, messages[-1]
+		return {"role": "assistant", "content": '{"summary":"","findings":[]}', "finish_reason": "stop"}, {}
+
+	module = globals()
+	original = module["CallChat"]
+	try:
+		module["CallChat"] = StubChat
+		answer, _, finishReason = ReviewWithTools("s", "u")
+	finally:
+		module["CallChat"] = original
+	assert finishReason == "stop", finishReason
+	assert len(rounds) == MAX_TOOL_ROUNDS + 1, rounds
+
 	print("self-test ok")
 	return 0
 
@@ -1181,7 +1232,13 @@ def main() -> int:
 	body = FormatBody(summary, findings, len(files), dropped, model)
 	blocking = [finding for finding in findings if finding["severity"] in BLOCKING_SEVERITIES]
 
+	# A finding that never reaches a line is invisible in review output otherwise: the counts say
+	# how many were placed and why the rest were not.
+	placeless = [finding for finding in dropped if finding["line"] <= 0]
 	print(f"findings: {len(findings)} ({len(blocking)} blocking), comments: {len(inline)}")
+	print(f"in the body: {len(dropped)}, without a line: {len(placeless)}")
+	for finding in placeless[:5]:
+		print(f"  no line: {finding['path']} — {finding['title']}")
 	# Raises when the review cannot be posted: a review nobody can read must not leave a green
 	# check.
 	PostReview(repo, prNumber, headSha, body, inline)
