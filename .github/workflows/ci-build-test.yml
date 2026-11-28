@@ -2,7 +2,12 @@
 # Copyright(c) 2026-Present Pen-NineCat(PenNineCat)
 # https://github.com/Pen-NineCat
 
-# Build and unit-test matrix for pull requests: Windows and Linux, x64 and x86, Release.
+# Build and unit-test matrix: Windows and Linux, x64 and x86, Release.
+#
+# Pull requests to master run it, and so does every push to master. The push run is what keeps the
+# vcpkg binary cache below warm: a cache entry is scoped to the ref that wrote it, and only the
+# default branch's entries are readable from everywhere, so master owns the only copy and pull
+# requests restore it read-only.
 #
 # The C++ CI is opt-in: it only runs for PRs carrying the `ci:cpp` label. A path filter cannot
 # tell "docs", "tools" and however many other C++-free paths apart without listing them one by one,
@@ -14,6 +19,10 @@ on:
     branches: [ master ]
     # `labeled` is needed because adding the label after the PR was opened has to start the CI.
     types: [ opened, synchronize, reopened, ready_for_review, labeled ]
+  # Master is the only ref allowed to write the cache below, so it has to run here as well: a pull
+  # request can restore from the default branch, never write to it.
+  push:
+    branches: [ master ]
   workflow_dispatch:
 
 permissions:
@@ -26,10 +35,12 @@ concurrency:
 jobs:
   build-test:
     name: ${{ matrix.name }}
-    # `workflow_dispatch` always runs; on pull requests the opt-in label decides. The `action`
-    # guard keeps `labeled` events of unrelated labels from re-running the whole matrix.
+    # `workflow_dispatch` and a push to master always run; on pull requests the opt-in label
+    # decides. The `action` guard keeps `labeled` events of unrelated labels from re-running the
+    # whole matrix.
     if: >-
       github.event_name == 'workflow_dispatch'
+      || github.event_name == 'push'
       || (github.event.action == 'labeled' && github.event.label.name == 'ci:cpp')
       || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:cpp'))
     runs-on: ${{ matrix.os }}
@@ -63,8 +74,10 @@ jobs:
 
     env:
       # Filesystem binary cache, persisted by actions/cache below. One key per host system,
-      # architecture and build type, so a triplet is never restored into another one.
-      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
+      # architecture and build type, so a triplet is never restored into another one. Only a run on
+      # master may write it: an entry written from `refs/pull/<n>/merge` is scoped to that pull
+      # request, so the next pull request could not restore it and neither could master.
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,${{ github.ref == 'refs/heads/master' && 'readwrite' || 'read' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -110,7 +123,8 @@ jobs:
 
       # Restore and save are separate actions on purpose: the combined `actions/cache` saves in a
       # post step, which GitHub skips when a job fails, so a failed build would throw away every
-      # port that did get built. `actions/cache/save` below runs with `always()` instead.
+      # port that did get built. The save below instead runs with `always()` and decides for itself
+      # whether the directory is worth keeping.
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
         uses: actions/cache/restore@v4
@@ -148,7 +162,11 @@ jobs:
       # is a triplet variable and an environment variable of that name is ignored, so the standard
       # triplets are replaced by the release-only copies in cmake/triplets/release-only. The overlay
       # is a command-line -D because the toolchain only sets it for its own triplet directory.
+      #
+      # `id` is what the cache save below checks: vcpkg installs every manifest dependency during
+      # configure, so a configure that finished is what makes the directory complete for this key.
       - name: Configure
+        id: configure
         run: >-
           cmake --preset ${{ matrix.preset }}
           -DVCPKG_OVERLAY_TRIPLETS=${{ github.workspace }}/cmake/triplets/release-only
@@ -159,11 +177,19 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
 
-      # A red build or a red test run still leaves the ports that were already built in the cache
-      # directory; keeping them is what makes the next attempt cheap. `cache-hit == 'true'` means
-      # the exact key already exists and there is nothing to write.
+      # A red build or a red test run still leaves every port in the cache directory, because vcpkg
+      # installs the whole manifest during configure; keeping them is what makes the next attempt
+      # cheap. A failed or cancelled configure is the opposite: the directory is partial and must
+      # not be saved, because an entry is immutable - that key would stay partial for its whole
+      # lifetime and every later run would keep restoring the same fragment. `cache-hit == 'true'`
+      # means the exact key already exists and there is nothing to write.
       - name: Save vcpkg binary cache
-        if: always() && steps.vcpkg-cache.outputs.cache-primary-key != '' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: >-
+          always()
+          && github.ref == 'refs/heads/master'
+          && steps.configure.outcome == 'success'
+          && steps.vcpkg-cache.outputs.cache-primary-key != ''
+          && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/vcpkg-cache
