@@ -8,7 +8,6 @@ Read [Readme](README.md) and [CONTRIBUTING](CONTRIBUTING.md) first.
 
 ## Build, test, format
 
-- The canonical commands live in `justfile`. Run them; don't re-derive them and don't call the underlying tool directly.
 - Run the focused test for what you changed before you report done.
 - Don't add or bump a dependency, or move the toolchain pin, without asking.
 
