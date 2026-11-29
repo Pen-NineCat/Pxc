@@ -377,7 +377,15 @@ def main() -> int:
             f"{len(expired)} items is more than the limit of {arguments.limit}; "
             "rerun with --limit if that many is intended"
         )
+    if len(expired) > arguments.limit:
+        detail = (
+            f"{len(expired)} items is more than the limit of {arguments.limit}; "
+            "rerun with --limit if that many is intended"
+        )
         if not arguments.dry_run:
+            raise RuntimeError(f"{detail}; nothing was deleted")
+        print(f"::warning::dry run: {detail}")
+        return 0
             raise RuntimeError(f"{detail}; nothing was deleted")
         print(f"::warning::dry run: {detail}")
     failures: list[str] = []
