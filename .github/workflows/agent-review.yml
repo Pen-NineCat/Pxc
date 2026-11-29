@@ -15,7 +15,7 @@
 #   secret   PXC_REVIEW_API_KEY    API key of the endpoint
 #   secret   PXC_PROJECT_TOKEN     token with the `project` scope, for the R1/R2 transitions
 #   variable PXC_REVIEW_API_BASE   endpoint base, default https://api.deepseek.com/v1
-#   variable PXC_REVIEW_MODEL      model id, default deepseek-chat
+#   variable PXC_REVIEW_MODEL      model id, default deepseek-flash
 #   variable PXC_REVIEW_LANGUAGE   language of the generated text, default English
 name: Agent / Review
 

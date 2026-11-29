@@ -23,7 +23,7 @@ Environment:
     GITHUB_EVENT_PATH     event payload, set by Actions
     PXC_REVIEW_API_KEY    API key of the OpenAI-compatible endpoint (repository secret)
     PXC_REVIEW_API_BASE   endpoint base, e.g. https://api.deepseek.com/v1
-    PXC_REVIEW_MODEL      model id, e.g. deepseek-chat
+    PXC_REVIEW_MODEL      model id, e.g. deepseek-flash, default: deepseek-flash
     PXC_REVIEW_LANGUAGE   language of the generated text, English by default
     PXC_CI_STATE          overrides the state derived from the `ci:*` labels, for a local run
     PXC_REVIEW_TOOLS      `off` asks in one request without repository tools, default on
@@ -50,7 +50,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_API_BASE = "https://api.deepseek.com/v1"
-DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_LANGUAGE = "English"
 
 # CI is opt-in: a maintainer adds a `ci:*` label (`ci:cpp` today) to start a matrix, so a review
