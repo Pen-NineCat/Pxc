@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright(c) 2026-Present Pen-NineCat(PenNineCat)
+# https://github.com/Pen-NineCat
+
+# Removes the Done items from the "Pxc Code Review" project once they have been Done for
+# PXC_GC_GRACE_DAYS days, so the board keeps a short history of finished work instead of turning
+# into an archive. Only the project item is deleted: the issue or pull request behind it keeps
+# existing, and adding the item back later starts from no status. The row itself is gone for good.
+#
+# Only an issue or pull request of this repository is a candidate. A person or a Projects automation
+# can put another repository's item on the board, and removing what the review flow never added is
+# not reversible; those items are counted in the log and left alone.
+#
+# The schedule is daily because the decision is per item and the grace period is a variable: an
+# item is removed on the first run after its grace expires, so the job has to run at least that
+# often. A cron day-of-month field cannot express "every two days" anyway -- `*/2` restarts at the
+# 1st of every month.
+#
+# `PXC_PROJECT_TOKEN` is scoped to the `PR-Review-Workflow` environment -- the same token `Agent /
+# Review` uses for its status transitions -- so this job names the environment to see it.
+#
+# Required configuration:
+#   secret   PXC_PROJECT_TOKEN      token with the `project` scope
+#   variable PXC_GC_GRACE_DAYS      days a Done item is kept before it is removed, default 2
+name: Project / Cleanup
+
+on:
+  schedule:
+    # 00:30 UTC (08:30 in Asia/Shanghai), off the top-of-hour peak where scheduled runs queue up.
+    - cron: '30 0 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'List what would be removed and delete nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Two runs on the same item make the second one fail on a node that no longer exists, and that is
+# a failure nobody can act on. A queued run is the answer, a cancelled one is not.
+concurrency:
+  group: project-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Project / Cleanup
+    runs-on: ubuntu-24.04
+    environment: PR-Review-Workflow
+    timeout-minutes: 10
+    steps:
+      # The script comes from the default branch, which is also the only ref a schedule runs on.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Pinned like the review job: the script only needs the standard library, but the interpreter
+      # decides how a job that deletes rows behaves, so it does not come from the runner image.
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # Pure tests: no network, no secrets. A bug in this script deletes rows, so it runs first.
+      - name: Self test the cleanup
+        run: python Tools/project_cleanup.py --self-test
+
+      - name: Remove the expired Done items
+        env:
+          PXC_PROJECT_TOKEN: ${{ secrets.PXC_PROJECT_TOKEN }}
+          PXC_PROJECT_OWNER: Pen-NineCat
+          PXC_PROJECT_NUMBER: '5'
+          PXC_GC_GRACE_DAYS: ${{ vars.PXC_GC_GRACE_DAYS }}
+          # The dry-run input exists only on the manual trigger; a scheduled run never sets it.
+          PXC_GC_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: |
+          arguments=()
+          if [ "${PXC_GC_DRY_RUN}" = "1" ]; then
+            arguments+=(--dry-run)
+          fi
+          python Tools/project_cleanup.py "${arguments[@]}"
