@@ -7,6 +7,10 @@
 # into an archive. Only the project item is deleted: the issue or pull request behind it keeps
 # existing, and adding the item back later starts from no status. The row itself is gone for good.
 #
+# Only an issue or pull request of this repository is a candidate. A person or a Projects automation
+# can put another repository's item on the board, and removing what the review flow never added is
+# not reversible; those items are counted in the log and left alone.
+#
 # The schedule is daily because the decision is per item and the grace period is a variable: an
 # item is removed on the first run after its grace expires, so the job has to run at least that
 # often. A cron day-of-month field cannot express "every two days" anyway -- `*/2` restarts at the
