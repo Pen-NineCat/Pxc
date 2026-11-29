@@ -4,14 +4,17 @@
 
 # Build and unit-test matrix: Windows and Linux, x64 and x86, Release.
 #
-# Pull requests to master run it, and so does every push to master. The push run is what keeps the
-# vcpkg binary cache below warm: a cache entry is scoped to the ref that wrote it, and only the
-# default branch's entries are readable from everywhere, so master owns the only copy and pull
-# requests restore it read-only.
+# Pull requests to master run the whole matrix. The C++ CI there is opt-in: it only runs for PRs
+# carrying the `ci:cpp` label. A path filter cannot tell "docs", "tools" and however many other
+# C++-free paths apart without listing them one by one, so the label decides instead of `paths` /
+# `paths-ignore`.
 #
-# The C++ CI is opt-in: it only runs for PRs carrying the `ci:cpp` label. A path filter cannot
-# tell "docs", "tools" and however many other C++-free paths apart without listing them one by one,
-# so the label decides instead of `paths` / `paths-ignore`.
+# A push to master does not build or test: it only refills the vcpkg binary cache and stops after
+# configure, because verification belongs to the pull request and a merge adds nothing to it. Its
+# `paths` filter is an allow-list of what the cache is keyed on, short enough to enumerate - unlike
+# the C++-free paths a pull request would have to name. Master has to own the cache at all because
+# an entry is scoped to the ref that wrote it: only the default branch's entries are readable from
+# everywhere, so pull requests restore master's copy read-only.
 name: CI / Build & Test
 
 on:
@@ -19,10 +22,16 @@ on:
     branches: [ master ]
     # `labeled` is needed because adding the label after the PR was opened has to start the CI.
     types: [ opened, synchronize, reopened, ready_for_review, labeled ]
-  # Master is the only ref allowed to write the cache below, so it has to run here as well: a pull
-  # request can restore from the default branch, never write to it.
+  # Master refills the vcpkg binary cache below and nothing else; see the header. The paths are what
+  # the cache key hashes, plus this file, because changing how the cache is defined can make what is
+  # stored in it stale as well.
   push:
     branches: [ master ]
+    paths:
+      - vcpkg.json
+      - vcpkg-configuration.json
+      - 'cmake/triplets/**'
+      - '.github/workflows/ci-build-test.yml'
   workflow_dispatch:
 
 permissions:
@@ -171,18 +180,24 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           -DVCPKG_OVERLAY_TRIPLETS=${{ github.workspace }}/cmake/triplets/release-only
 
+      # The push run stops after configure: it exists to fill the cache, so building the project or
+      # running its tests there would only repeat what the pull request already verified.
       - name: Build
+        if: github.event_name != 'push'
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
+        if: github.event_name != 'push'
         run: ctest --preset ${{ matrix.preset }}
 
-      # A red build or a red test run still leaves every port in the cache directory, because vcpkg
-      # installs the whole manifest during configure; keeping them is what makes the next attempt
-      # cheap. A failed or cancelled configure is the opposite: the directory is partial and must
-      # not be saved, because an entry is immutable - that key would stay partial for its whole
-      # lifetime and every later run would keep restoring the same fragment. `cache-hit == 'true'`
-      # means the exact key already exists and there is nothing to write.
+      # Only a run on master writes, and only once configure has succeeded: that is the point where
+      # every manifest dependency is in the directory, so the directory is complete for this key.
+      # A configure that failed or was cancelled is the opposite - the directory is partial and must
+      # not be saved, because an entry is immutable: that key would stay partial for its whole
+      # lifetime and every later run would keep restoring the same fragment. `always()` is what lets
+      # a run cancelled between configure and here still save what it did build, and the empty key
+      # check keeps a failed restore from registering anything. `cache-hit == 'true'` means the exact
+      # key already exists and there is nothing to write.
       - name: Save vcpkg binary cache
         if: >-
           always()
@@ -196,7 +211,7 @@ jobs:
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       - name: Upload test logs
-        if: failure() || cancelled()
+        if: github.event_name != 'push' && (failure() || cancelled())
         uses: actions/upload-artifact@v5
         with:
           name: ctest-logs-${{ matrix.name }}
