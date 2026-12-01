@@ -151,7 +151,8 @@ jobs:
           # also detected and falls back to one request.
           PXC_REVIEW_TOOLS: ${{ vars.PXC_REVIEW_TOOLS }}
           # A `workflow_run` payload carries no pull request object, so the number comes from the
-          # job above; the title, the body, both SHAs and the labels are read from the API.
+          # job above; the title, the body, both SHAs, the labels and the earlier review with the
+          # replies it got are read from the API, the last one by the script itself.
           PR_NUMBER: ${{ needs.resolve.outputs.number }}
         run: python ../trusted/Tools/agent_review.py
 
