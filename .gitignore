@@ -369,4 +369,4 @@ FodyWeavers.xsd
 BookRenderer/book/
 
 # Generated code table must be rebuilt from yaml, and ignored to avoid merge conflicts when multiple developers add new diagnostics
-/Code/PLang/Diagnostic/DiagnosticCodeTable.hpp
+PLang/Diagnostic/DiagnosticCodeTable.hpp
