@@ -38,13 +38,13 @@ jobs:
       # book.toml[preprocessor.pxc-spec] will call`python tools/pxc_spec.py`；
       # Github action device has already installed python
       - name: Build book
-        working-directory: PxcReference/
+        working-directory: BookRenderer/
         run: mdbook build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: PxcReference/book
+          path: BookRenderer/book
 
   deploy:
     needs: build

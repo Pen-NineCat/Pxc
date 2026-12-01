@@ -365,8 +365,8 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 
-# mdBook build output (PxcReference holds the sources; the rendered site is generated)
-PxcReference/book/
+# mdBook build output (Docs/Book/* holds the sources document; the rendered site is generated)
+BookRenderer/book/
 
 # Generated code table must be rebuilt from yaml, and ignored to avoid merge conflicts when multiple developers add new diagnostics
 /Code/PLang/Diagnostic/DiagnosticCodeTable.hpp

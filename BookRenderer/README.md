@@ -2,9 +2,9 @@
 <!-- Copyright(c) 2026-Present Pen-NineCat(PenNineCat) -->
 <!-- https://github.com/Pen-NineCat -->
 
-# The Pxc Reference Site
+# The Book Site
 
-This directory is `PxcReference`. It is rendered with [mdBook](https://rust-lang.github.io/mdBook/) and
+This directory is `Pxc` book-render tools. It is rendered with [mdBook](https://rust-lang.github.io/mdBook/) and
 styled after the [Rust Reference](https://doc.rust-lang.org/reference/): a collapsible sidebar
 (numbering is switched off here), rule identifiers in the left margin of the text column,
 admonitions drawn as type-coloured rounded boxes, and tables drawn as three-line tables.
