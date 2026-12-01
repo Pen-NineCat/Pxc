@@ -66,10 +66,10 @@ else()
     endif()
 endif()
 
-add_subdirectory(Code/PxcCommon)
-add_subdirectory(Code/PLang)
+add_subdirectory(PCommon)
+add_subdirectory(PLang)
 
 if(PXC_CMAKE_ENABLE_TESTS)
     enable_testing()
-    add_subdirectory(Code/Tests)
+    add_subdirectory(PTests)
 endif()

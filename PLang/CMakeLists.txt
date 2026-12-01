@@ -46,4 +46,4 @@ include(HandleLLVMOptions)
 add_definitions(${LLVM_DEFINITIONS})
 target_include_directories(PLang-Core PRIVATE ${LLVM_INCLUDE_DIRS})
 
-target_include_directories(PLang-Core PUBLIC ${CMAKE_SOURCE_DIR}/Code)
+target_include_directories(PLang-Core PUBLIC ${CMAKE_SOURCE_DIR})
