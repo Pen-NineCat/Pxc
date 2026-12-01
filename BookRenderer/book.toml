@@ -3,10 +3,10 @@
 # https://github.com/Pen-NineCat
 
 [book]
-title = "The Pxc Language Reference"
+title = "The Pxc bookshelf"
 authors = ["Pen-NineCat"]
 language = "zh-Hans"
-src = "../Docs/Reference"
+src = "../Docs/Book/"
 
 [output.html]
 site-url = "/Pxc/"

@@ -124,4 +124,4 @@ We welcome contributions and suggestions. See our [CONTRIBUTING.md](CONTRIBUTING
 
 ## Docs
 
-The Pxc language documentation is rendered with mdBook. The rendering setup and the third-party notices live in `PxcReference`; the source content is under `PxcReference/src`. The site is built by the `.github/workflows/docs-pages.yml` workflow (manual trigger) and published to [GitHub Pages](https://pen-ninecat.github.io/Pxc).
+The Pxc language documentation is rendered with mdBook. The rendering setup and the third-party notices live in `BookRenderer`; the source content is under `Docs/Book`. The site is built by the `.github/workflows/docs-pages.yml` workflow (manual trigger) and published to [GitHub Pages](https://pen-ninecat.github.io/Pxc).

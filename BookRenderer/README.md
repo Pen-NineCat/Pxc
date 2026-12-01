@@ -30,17 +30,19 @@ cargo install mdbook --locked
 ## Layout
 
 ```
-PxcReference
+BookRenderer/
 ├─ book.toml          # mdBook config: CSS, preprocessor, fold depth
-├─ src/
-│  ├─ SUMMARY.md      # table of contents: two top-level trees, 中文 / English
-│  ├─ zh/             # Chinese (source edition)
-│  └─ en/             # English (translation)
 ├─ theme/
 │  ├─ pxc.css         # the only stylesheet in the book
 │  ├─ rule-fit.js     # swaps rule labels that do not fit for [*]
 │  └─ cjk-search.js   # takes over the search index so Chinese is searchable
 └─ tools/pxc_spec.py  # preprocessor: rule IDs / admonitions / rule refs / language switch
+
+../Docs/Book/         # the book sources; book.toml's `src`
+├─ SUMMARY.md         # table of contents: one tree per book, each with 中文 / English
+└─ Reference/         # one book; further books are siblings of it
+   ├─ zh/             # Chinese (source edition)
+   └─ en/             # English (translation)
 ```
 
 `book/` holds the build output and is excluded in `.gitignore`.
@@ -114,9 +116,14 @@ Adding that appearance later means styling in `theme/pxc.css` plus a fence branc
 
 - Chinese is the source edition and English is the translation; chapter order, rule identifiers and
   admonition kinds must correspond one to one.
-- Pages are paired by their path with the language directory stripped (`zh/storage.md` ↔
-  `en/storage.md`); a successful pair shows the 「中文 / English」 switch in the top-right corner of
-  the page, so a new chapter needs a sibling file in both trees.
+- A chapter path splits into **book / language / rest**: everything before the language directory is
+  the book root. `Reference/zh/storage.md` is book `Reference`, language `zh`, rest `storage.md`.
+- Pages are paired across the two language trees of the same book, by that rest
+  (`Reference/zh/storage.md` ↔ `Reference/en/storage.md`); a successful pair shows the
+  「中文 / English」 switch in the top-right corner of the page, so a new chapter needs a sibling file
+  in both trees. Pairing never crosses books.
+- Rule identifiers are unique **within a book**, not across the shelf: two books may each have a
+  `storage.kinds`, and a rule reference always resolves inside the book that contains it.
 - If one edition lacks a rule identifier that the other has, the preprocessor reports it in one
   summary line on stderr.
 

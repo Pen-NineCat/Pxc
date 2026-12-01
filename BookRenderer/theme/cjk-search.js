@@ -41,32 +41,27 @@
     var SNIPPET_BEFORE = 24;
     var SNIPPET_AFTER = 80;
 
-    // 当前页面在哪门语言下：语言目录从 doc_urls 的第一段推出来（不在这里写死 zh/en），
-    // 再在 pathname 里找 `/<语言>/`。索引要等第一次搜索才下载，所以这件事第一次搜索时再算。
+    // 当前页面在哪门语言下：预处理器把（书根 / 语言 / 正文）切出来的语言写在
+    // `.lang-switch` 的 data-lang 上。路径怎么切只有它一处知道，这里不重新猜，也不
+    // 写死 zh/en——加一门语言不必改这个文件。没有配对页的章节没有这个容器，语言
+    // 就是空串，那一页也就没有同语言加成。
     var pageLanguage = null;
     function currentLanguage() {
         if (pageLanguage !== null) {
             return pageLanguage;
         }
         pageLanguage = "";
-        var docUrls = (window.search && window.search.doc_urls) || [];
-        var languages = {};
-        var path = window.location.pathname;
-
-        for (var i = 0; i < docUrls.length; i++) {
-            var language = String(docUrls[i]).split("/")[0];
-            if (language !== "") {
-                languages[language] = true;
-            }
-        }
-        for (var candidate in languages) {
-            if (Object.prototype.hasOwnProperty.call(languages, candidate)
-                && path.indexOf("/" + candidate + "/") !== -1) {
-                pageLanguage = candidate;
-                return pageLanguage;
-            }
+        var marker = document.querySelector(".lang-switch[data-lang]");
+        if (marker) {
+            pageLanguage = marker.getAttribute("data-lang") || "";
         }
         return pageLanguage;
+    }
+
+    // 这条结果是否与当前页同一门语言：doc_url 形如 `Reference/zh/introduction.html#锚点`，
+    // 语言是其中完整的一段，所以按 `/<语言>/` 找，`zh-b` 这类同前缀目录不会被算进来。
+    function sameLanguage(docUrl, language) {
+        return ("/" + String(docUrl || "")).indexOf("/" + language + "/") !== -1;
     }
 
     // 查询切成「必须同时出现」的若干词：中文按相邻两字切，英文按空白与标点切
@@ -169,7 +164,7 @@
             if (score === 0) {
                 continue;
             }
-            if (language !== "" && String(docUrls[ref] || "").split("/")[0] === language) {
+            if (language !== "" && sameLanguage(docUrls[ref], language)) {
                 score *= SAME_LANGUAGE_BOOST;
             }
             hits.push({

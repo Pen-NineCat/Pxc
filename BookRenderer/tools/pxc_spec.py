@@ -8,7 +8,8 @@
 
 1. 规则 ID —— 单独一行 `r[storage.kinds]`，渲染成正文左边距里的灰色小标签，
    锚点为 `#r-storage.kinds`。规则 ID 是引用锚点，不随章节重排而失效。
-   中英两版同一条规则用同一个 ID（标识符本身是英文），所以 ID 是跨语言对齐的。
+   中英两版同一条规则用同一个 ID（标识符本身是英文），所以 ID 是跨语言对齐的；
+   但只在同一本书内唯一——两本书各有一条 `storage.kinds` 是两回事，不算重复。
 
 2. 提示块 —— `> [!WARNING]` 起头的引用块，渲染成按类型着色的圆角包围框
    （`<div class="alert">`），标题带图标。支持 NOTE / WARNING / EXAMPLE /
@@ -19,13 +20,18 @@
 
        [三种存储期]: storage.kinds
 
-   就展开成 `storage.html#r-storage.kinds`。同一个 ID 在两种语言里都有时，
-   优先取本语言那一份，正文因此不需要写语言目录。
+   就展开成 `storage.html#r-storage.kinds`。同一个 ID 有多份时优先取本语言那一份，
+   其次取同一本书里的一份，不跨书；正文因此不需要写语言目录。
 
-4. 语言切换 —— 每页右上角注入「中文 / English」切换链接，按去掉语言目录后的
-   相对路径配对；配对页不存在时只显示当前语言。
+4. 语言切换 —— 每页右上角注入「中文 / English」切换链接，按「同一本书 + 去掉语言
+   目录后的相对路径」配对；配对页不存在时整块不输出。容器上的 `data-lang` 供
+   `theme/cjk-search.js` 判断搜索结果的同语言加权。
 
-另外做两项检查，都在 stderr 输出：某种语言缺了另一种语言有的规则 ID 时报一行汇总；
+章节路径按「书根 / 语言目录 / 正文」切分，例如 `Reference/zh/introduction.md`：书根
+是语言目录之前的部分；没有语言目录的章节（根目录的 README.md 之类）不属于任何书。
+配对、判重、缺译检查都按这三段走。
+
+另外做两项检查，都在 stderr 输出：同一本书里某种语言缺了另一种语言有的规则 ID 时报一行汇总；
 链接定义的目标形如规则 ID 却查不到时（多半是笔误）也报一行汇总，并按原样保留，
 免得渲染出一个点开即 404 的坏链。
 
@@ -41,7 +47,7 @@ import sys
 # 语言目录名，顺序即切换链接的顺序
 LANGS = ("zh", "en")
 
-# 规则 ID → 该条目所在的章节路径（一个 ID 可在多种语言里各有一份）
+# 规则 ID → 该条目所在的（书根, 语言, 章节路径）；同一本书每种语言各有一份
 RULE_RE = re.compile(
     r"(?m)^[ \t]*r\[(?P<id>[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)\][ \t]*\r?$"
 )
@@ -163,10 +169,20 @@ def warn(message):
     print(f"pxc-spec: {message}", file=sys.stderr)
 
 
-def language_of(path):
-    """`zh/storage.md` -> `zh`；不在语言目录下时返回空串。"""
-    head, sep, _ = path.partition("/")
-    return head if sep and head in LANGS else ""
+def split_chapter_path(path):
+    """把章节路径拆成（书根, 语言, 去语言目录的相对路径）。
+
+    `Reference/zh/storage.md` -> (`Reference`, `zh`, `storage.md`)；
+    `zh/storage.md` -> (``, `zh`, `storage.md`)；`README.md` -> (``, ``, `README.md`)。
+
+    语言目录是从左边数第一段命中 LANGS 的目录，它之前的都算书根：书根可以放在任意
+    深度，语言目录一旦出现，正文就只在它下面。
+    """
+    parts = path.split("/")
+    for index, part in enumerate(parts[:-1]):
+        if part in LANGS:
+            return "/".join(parts[:index]), part, "/".join(parts[index + 1 :])
+    return "", "", path
 
 
 def split_fences(text):
@@ -364,13 +380,24 @@ def render_alert(match, lang):
 
 
 def pick_owner(target, chapter_path, rule_owner):
-    """同一个规则 ID 在多种语言里都有时，优先取本语言那一份。"""
+    """同一个规则 ID 有多份时，优先取本语言那一份，其次取同一本书里的一份。
+
+    规则 ID 只在书内唯一，所以不跨书解析：跨书取到的那份是另一本书的同名规则，
+    不是同一条。
+    """
     owners = rule_owner.get(target)
     if not owners:
         return None
-    lang = language_of(chapter_path)
-    same_lang = [path for path in owners if language_of(path) == lang]
-    return (same_lang or owners)[0]
+    book, lang, _ = split_chapter_path(chapter_path)
+    same_lang = [
+        path
+        for owner_book, owner_lang, path in owners
+        if (owner_book, owner_lang) == (book, lang)
+    ]
+    if same_lang:
+        return same_lang[0]
+    same_book = [path for owner_book, _, path in owners if owner_book == book]
+    return (same_book or [None])[0]
 
 
 def render_link_def(match, chapter_path, rule_owner, missing):
@@ -393,15 +420,18 @@ def render_link_def(match, chapter_path, rule_owner, missing):
 
 
 def render_lang_switch(chapter_path, pages):
-    """注入「中文 / English」切换链接；配对页不存在时只显示当前语言。"""
-    lang = language_of(chapter_path)
+    """注入「中文 / English」切换链接；没有配对页时整块不输出。
+
+    容器上的 `data-lang` 给 `theme/cjk-search.js` 用：搜索结果要不要按同语言加权
+    由它判断。路径怎么切只有这里知道，脚本不自己再猜一遍。
+    """
+    book, lang, rest = split_chapter_path(chapter_path)
     if not lang:
         return ""
 
-    rest = chapter_path[len(lang) + 1 :]
     links = []
     for other in LANGS:
-        target = pages.get((other, rest))
+        target = pages.get((book, other, rest))
         if other == lang:
             links.append(f"<span>{LANG_LABEL[other]}</span>")
         elif target is not None:
@@ -409,11 +439,11 @@ def render_lang_switch(chapter_path, pages):
             links.append(f'<a href="{href[:-3]}.html">{LANG_LABEL[other]}</a>')
     if len(links) < 2:
         return ""
-    return f'<div class="lang-switch">{"".join(links)}</div>\n\n'
+    return f'<div class="lang-switch" data-lang="{lang}">{"".join(links)}</div>\n\n'
 
 
 def transform(content, chapter_path, rule_owner, pages, missing):
-    lang = language_of(chapter_path)
+    _, lang, _ = split_chapter_path(chapter_path)
     out = [render_lang_switch(chapter_path, pages)]
     for is_code, chunk in split_fences(content):
         if is_code:
@@ -439,18 +469,24 @@ def walk(items):
 
 
 def report_missing_translations(ids_by_lang):
-    """某种语言缺了另一种语言有的规则 ID 时，报一行汇总。"""
-    for lang in LANGS:
-        if lang not in ids_by_lang:
-            continue
-        others = set()
-        for other, ids in ids_by_lang.items():
-            if other != lang:
-                others |= set(ids)
-        missing = sorted(others - set(ids_by_lang[lang]))
-        if missing:
-            sample = "、".join(missing[:6]) + ("…" if len(missing) > 6 else "")
-            warn(f"{lang} 缺少 {len(missing)} 条别处已有的规则 ID：{sample}")
+    """同一本书里某种语言缺了另一种语言有的规则 ID 时，报一行汇总。
+
+    `ids_by_lang` 的键是（书根, 语言）：不同书之间不比对，每本书各写各的规则。
+    """
+    for book in sorted({book for book, _ in ids_by_lang}):
+        for lang in LANGS:
+            ids = ids_by_lang.get((book, lang))
+            if ids is None:
+                continue
+            others = set()
+            for (other_book, other_lang), other_ids in ids_by_lang.items():
+                if other_book == book and other_lang != lang:
+                    others |= set(other_ids)
+            missing = sorted(others - ids)
+            if missing:
+                sample = "、".join(missing[:6]) + ("…" if len(missing) > 6 else "")
+                where = posixpath.join(book, lang) if book else lang
+                warn(f"{where} 缺少 {len(missing)} 条别处已有的规则 ID：{sample}")
 
 
 def main():
@@ -472,24 +508,26 @@ def main():
 
     chapters = [c for c in walk(items) if c.get("path")]
 
-    # 第一遍：收集规则 ID（按语言分组）与「语言 + 去语言相对路径」的页面对照表
+    # 第一遍：收集规则 ID（按「书 + 语言」分组）与「书 + 语言 + 去语言相对路径」的页面对照表
     rule_owner = {}
     ids_by_lang = {}
     pages = {}
     for chapter in chapters:
         path = chapter["path"]
-        lang = language_of(path)
+        book, lang, rest = split_chapter_path(path)
         if lang:
-            pages[(lang, path[len(lang) + 1 :])] = path
+            pages[(book, lang, rest)] = path
         # 只看围栏外的正文：示例里写的 `r[xxx]` 不是真规则，登记了会造出死锚点
         for match in RULE_RE.finditer(non_code_text(chapter.get("content") or "")):
             rule_id = match.group("id")
             owners = rule_owner.setdefault(rule_id, [])
-            if any(language_of(p) == lang for p in owners):
-                warn(f"规则 ID 重复：[{rule_id}] 在 {path} 与 {owners[0]}")
-            owners.append(path)
+            # 同一本书、同一语言里再出现一次才是真重复；跨语言、跨书都是正常的
+            same_lang = [p for b, l, p in owners if (b, l) == (book, lang)]
+            if same_lang:
+                warn(f"规则 ID 重复：[{rule_id}] 在 {path} 与 {same_lang[0]}")
+            owners.append((book, lang, path))
             if lang:
-                ids_by_lang.setdefault(lang, set()).add(rule_id)
+                ids_by_lang.setdefault((book, lang), set()).add(rule_id)
 
     # 第二遍：改写正文
     missing = {}
